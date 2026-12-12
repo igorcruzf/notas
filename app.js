@@ -1,4 +1,4 @@
-// Notas — interface. Renderiza a visão que a sala manda para cada jogador.
+// Notas — interface. Renderiza a visão de cada jogador a partir da sala compartilhada.
 (() => {
   'use strict';
 
@@ -12,10 +12,12 @@
   };
 
   const S = {
-    session: readSession(),
-    state: null,
-    net: null,
-    offline: false,
+    room: null, // sala aberta (salas.js)
+    state: null, // visão deste jogador
+    joining: null, // { name } enquanto procura a sala para entrar
+    claim: null, // jogador com o mesmo nome: "é você?"
+    options: [], // sugestões de tema (só no celular de quem organiza)
+    optionsKey: '',
     drafts: {
       name: store.get('notas:name', ''),
       code: (params.get('sala') || '').toUpperCase().slice(0, 4),
@@ -28,20 +30,11 @@
     customOpen: false,
     rangeOpen: false,
     peek: false,
-    busy: false,
     screenKey: '',
   };
 
   // ---------- util ----------
 
-  function readSession() {
-    try { return JSON.parse(sessionStorage.getItem('notas:session')) || null; } catch { return null; }
-  }
-  function saveSession(s) {
-    S.session = s;
-    if (s) sessionStorage.setItem('notas:session', JSON.stringify(s));
-    else sessionStorage.removeItem('notas:session');
-  }
   const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const initial = (name) => h((name || '?').trim().charAt(0).toUpperCase());
 
@@ -56,15 +49,13 @@
   const basePath = location.pathname.replace(/index\.html$/, '');
   const inviteUrl = (code) => `${location.origin}${basePath}?sala=${code}`;
 
-  async function act(type, data = {}) {
-    if (S.busy || !S.net) return;
-    S.busy = true;
+  function act(type, data) {
+    if (!S.room) return;
     try {
-      await S.net.act({ type, ...data });
+      // toda ação diz de qual rodada ela é (as regras recusam ação de rodada que já passou)
+      S.room.act(type, { round: S.state ? S.state.round : 0, ...data });
     } catch (e) {
       toast(e.message);
-    } finally {
-      S.busy = false;
     }
   }
 
@@ -81,75 +72,140 @@
     return pool;
   }
 
-  // ---------- conexão ----------
-  // Quem cria a sala hospeda o jogo no próprio navegador; os outros se conectam nele.
-
-  const handlers = {
-    onView: (view) => {
-      S.state = view;
-      render();
-    },
-    onStatus: (ok) => {
-      if (S.offline === !ok) return;
-      S.offline = !ok;
-      render();
-    },
-    onClosed: () => {
-      S.homeError = 'A sala foi encerrada por quem criou.';
-      leaveLocal();
-    },
-  };
-
-  async function createRoom(name, range) {
-    const room = new NotasGame.Room(themePool());
-    Object.assign(room, range);
-    const pid = room.join(name);
-    const net = new NotasNet.HostNet(room, pid, handlers);
-    S.net = net;
-    await net.start(true);
-    room.connect(pid);
-    saveSession({ code: room.code, pid, host: true });
-  }
-
-  async function joinRoom(code, name) {
-    const net = new NotasNet.ClientNet(code, handlers);
-    S.net = net;
-    const pid = await net.join(name, null);
-    saveSession({ code, pid, host: false, name });
-  }
-
-  async function resume() {
-    const s = S.session;
-    try {
-      if (s.host) {
-        const saved = JSON.parse(sessionStorage.getItem('notas:room') || 'null');
-        if (!saved || saved.code !== s.code) throw new Error('Essa sala não existe mais. Crie uma nova.');
-        const room = new NotasGame.Room(themePool(), saved);
-        const net = new NotasNet.HostNet(room, s.pid, handlers);
-        S.net = net;
-        room.connect(s.pid);
-        await net.start(false);
-      } else {
-        const net = new NotasNet.ClientNet(s.code, handlers);
-        S.net = net;
-        await net.join(s.name, s.pid);
-      }
-    } catch (e) {
-      S.homeError = e.message;
-      leaveLocal();
+  // As sugestões saem dos temas deste celular (inclusive os importados) e só quem organiza vê.
+  let themeDeck = null;
+  function hostOptions(st) {
+    const key = `${S.room && S.room.code}:${st.round}`;
+    if (S.optionsKey !== key) {
+      S.optionsKey = key;
+      S.options = drawThemes();
     }
+    return S.options;
+  }
+  function drawThemes() {
+    if (!themeDeck) themeDeck = new NotasGame.ThemeDeck(themePool());
+    return themeDeck.next(3);
   }
 
-  function leaveLocal() {
-    if (S.net) S.net.close();
-    S.net = null;
+  // ---------- sala ----------
+  // A partida vive em todos os celulares (biblioteca salas.js, em vendor/): ninguém precisa ficar
+  // com a página aberta, quem fecha a aba volta como o mesmo jogador, e quem organiza pode sair
+  // que a próxima pessoa assume.
+
+  const GAME = NotasGame.definition();
+  const RESUME_MS = 12 * 60 * 60 * 1000;
+
+  function roomOptions() {
+    // Só para testes locais: ?brokers=ws://localhost:3901/mqtt e ?away=5 (segundos).
+    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return {};
+    const opts = {};
+    if (params.get('brokers')) opts.brokers = params.get('brokers').split(',');
+    if (params.get('away')) opts.awayAfterMs = Number(params.get('away')) * 1000;
+    return opts;
+  }
+
+  function openRoom(code, joining) {
+    closeRoom();
+    const room = new Salas.Room(GAME, code, roomOptions());
+    S.room = room;
+    S.joining = joining || null;
+    room.subscribe(onRoomChange);
+    room.start().catch((e) => {
+      if (S.room === room) goHome('', e.message);
+    });
+    const keep = ['brokers', 'away'].filter((k) => params.get(k)).map((k) => `&${k}=${encodeURIComponent(params.get(k))}`).join('');
+    history.replaceState(null, '', `${basePath}?sala=${room.code}${keep}`);
+    onRoomChange();
+    return room;
+  }
+
+  function closeRoom() {
+    if (S.room) S.room.close();
+    S.room = null;
     S.state = null;
-    S.offline = false;
-    S.homeMode = 'create';
-    S.drafts.code = '';
-    saveSession(null);
+    S.joining = null;
+    S.claim = null;
+    S.peopleOpen = false;
+  }
+
+  function goHome(code, error) {
+    closeRoom();
+    S.homeMode = code ? 'join' : 'create';
+    S.drafts.code = code || '';
+    S.homeError = error || '';
     history.replaceState(null, '', basePath);
     render();
+  }
+
+  function onRoomChange() {
+    const room = S.room;
+    if (!room || S.creating) return;
+    const cur = room.current;
+    if (!cur.player && S.joining) {
+      // Entrando pelo código: espera achar a sala.
+      if (cur.found === 'found') {
+        const { name } = S.joining;
+        S.joining = null;
+        try {
+          room.join(name);
+          return;
+        } catch (e) {
+          if (e.code === 'name_taken' && e.player) S.claim = e.player;
+          else return goHome(room.code, e.message);
+        }
+      } else if (cur.found === 'missing') {
+        return goHome(room.code, 'Sala não encontrada. Confira o código.');
+      }
+    } else if (!cur.player && cur.removed) {
+      return goHome('', cur.removed === 'kicked' ? 'A mesa votou para tirar você desta sala.' : 'Você saiu desta sala em outro aparelho.');
+    } else if (!cur.player && !S.claim && cur.found === 'found') {
+      return goHome(room.code, room.playerId ? 'Você não está mais nessa sala. Entre de novo.' : '');
+    } else if (!cur.player && !S.claim && cur.found === 'missing') {
+      return goHome('', 'Essa sala não existe mais. Crie uma nova.');
+    }
+    S.state = cur.player && cur.state ? { ...NotasGame.viewFor(cur.state, cur.me, cur.roster, (id) => room.isOnline(id)), code: room.code } : null;
+    render();
+  }
+
+  function createRoom(name, range) {
+    const room = openRoom(Salas.newCode());
+    S.creating = true; // criar = dois eventos (sala + entrar); não reage ao primeiro sozinho
+    try {
+      room.create(name, range);
+    } finally {
+      S.creating = false;
+    }
+    onRoomChange();
+  }
+
+  function joinRoom(code, name) {
+    openRoom(code, { name });
+  }
+
+  function lastRoom() {
+    const r = Salas.recentRooms(GAME.id)[0];
+    return r && r.playerId && Date.now() - r.at < RESUME_MS ? r : null;
+  }
+
+  function resumeView() {
+    const r = lastRoom();
+    if (!r) return '';
+    return `
+      <div class="panel resume">
+        <p>Você estava na sala <b>${h(r.code)}</b>${r.name ? ` como <b>${h(r.name)}</b>` : ''}.</p>
+        <button class="btn primary" type="button" data-action="resume" data-code="${h(r.code)}">Voltar para a sala</button>
+      </div>`;
+  }
+
+  function claimView() {
+    const p = S.claim;
+    return `
+      <main class="stage claim">
+        <h2>Já tem ${h(p.name)} nessa sala</h2>
+        <p class="tag">É você em outro celular (ou abriu o site de novo)? Dá para continuar de onde parou.</p>
+        <button class="btn primary big" data-action="claim">Sou eu, continuar como ${h(p.name)}</button>
+        <button class="btn ghost" data-action="claimCancel">Não sou eu, usar outro nome</button>
+      </main>`;
   }
 
   // ---------- cores ----------
@@ -173,6 +229,7 @@
           <h1>Notas</h1>
           <p class="tag">Cada um recebe um número secreto. Falem sobre o tema, ponham os celulares em fila do menor para o maior e virem as cartas.</p>
         </header>
+        ${resumeView()}
         <div class="tabs" role="tablist">
           <button role="tab" aria-selected="${!join}" data-action="mode" data-mode="create" class="${!join ? 'on' : ''}">Criar sala</button>
           <button role="tab" aria-selected="${join}" data-action="mode" data-mode="join" class="${join ? 'on' : ''}">Entrar</button>
@@ -205,6 +262,7 @@
           ${S.homeError ? `<p class="error" role="alert">${h(S.homeError)}</p>` : ''}
           <button type="submit" class="btn primary">${join ? 'Entrar na sala' : 'Criar sala'}</button>
         </form>
+        <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>
       </main>`;
   }
 
@@ -222,28 +280,32 @@
   }
 
   function topBar(st) {
-    const isHost = st.me === st.hostId;
+    const offline = S.room && S.room.status !== 'online';
     return `
       <header class="top">
         <div class="room">
           <span class="label">Sala</span>
           <b class="code">${h(st.code)}</b>
-          ${S.offline ? '<span class="status off">reconectando…</span>' : ''}
+          ${offline ? '<span class="status off">reconectando…</span>' : ''}
         </div>
         <div class="top-actions">
           <button class="btn small ghost" data-action="share">Convidar</button>
-          <button class="btn small ghost" data-action="leave">${isHost ? 'Encerrar' : 'Sair'}</button>
+          <button class="btn small ghost" data-action="people" aria-expanded="${S.peopleOpen}">Pessoas</button>
+          <button class="btn small ghost" data-action="leave">Sair</button>
         </div>
-      </header>`;
+      </header>
+      ${S.room && S.room.current.outdated ? '<div class="banner"><span>Este celular está com outra versão do jogo.</span> <button class="link" data-action="reload">Recarregar</button></div>' : ''}
+      ${kickBanners(st)}
+      ${S.peopleOpen ? peopleSheet(st) : ''}`;
   }
 
   function playersView(st) {
     return `
       <ul class="players ${st.players.length > 8 ? 'compact' : ''}">
         ${st.players.map((p) => `
-          <li class="${p.online ? '' : 'away'} ${p.revealed ? 'flipped' : ''}">
+          <li class="${p.online && !p.away ? '' : 'away'} ${p.revealed ? 'flipped' : ''}">
             <span class="dot" style="--c:${p.color}">${initial(p.name)}</span>
-            <span class="pname">${h(p.name)}${p.id === st.me ? ' <small>(você)</small>' : ''}${p.id === st.hostId ? ' <small class="crown">sala</small>' : ''}</span>
+            <span class="pname">${h(p.name)}${p.id === st.me ? ' <small>(você)</small>' : ''}${p.id === st.hostId ? ' <small class="crown">organiza</small>' : ''}${p.away ? ' <small>ausente</small>' : ''}</span>
             ${st.phase === 'round' ? `<span class="pflag">${p.revealed ? 'virou' : ''}</span>` : ''}
           </li>`).join('')}
       </ul>`;
@@ -252,7 +314,7 @@
   function lobbyView(st) {
     const isHost = st.me === st.hostId;
     const host = st.players.find((p) => p.id === st.hostId);
-    const enough = st.players.length >= st.minPlayers;
+    const enough = st.players.filter((p) => !p.away).length >= st.minPlayers;
     return `
       ${topBar(st)}
       <main class="stage lobby">
@@ -276,7 +338,7 @@
         </section>
         ${isHost
           ? `<button class="btn primary big" data-action="start" ${enough ? '' : 'disabled'}>${enough ? 'Começar rodada' : `Esperando mais gente (mín. ${st.minPlayers})`}</button>`
-          : `<p class="wait">Esperando ${h(host ? host.name : 'quem criou a sala')} começar.</p>`}
+          : `<p class="wait">Esperando ${h(host ? host.name : 'quem organiza')} começar.</p>`}
       </main>`;
   }
 
@@ -302,14 +364,15 @@
     }
     if (!isHost) {
       const host = st.players.find((p) => p.id === st.hostId);
-      return `<section class="theme pending"><p class="label">Tema</p><h2>${h(host ? host.name : 'Quem criou a sala')} está escolhendo o tema…</h2><p class="hint">Já dá para espiar seu número.</p></section>`;
+      return `<section class="theme pending"><p class="label">Tema</p><h2>${h(host ? host.name : 'Quem organiza')} está escolhendo o tema…</h2><p class="hint">Já dá para espiar seu número.</p></section>`;
     }
+    const options = hostOptions(st);
     return `
       <section class="theme choose">
         <p class="label">Escolha o tema</p>
-        ${st.options.length ? `
+        ${options.length ? `
           <div class="options">
-            ${st.options.map((o, i) => `
+            ${options.map((o, i) => `
               <button class="option" data-action="pickOption" data-i="${i}">
                 <b>${h(o.t)}</b>
                 <span>${h(o.lo || '…')} → ${h(o.hi || '…')}</span>
@@ -317,7 +380,7 @@
           </div>
         ` : '<p class="hint">Sem sugestões ligadas. Escreva um tema abaixo.</p>'}
         <div class="links">
-          ${st.options.length ? '<button class="link" data-action="moreThemes">Outros temas</button>' : ''}
+          ${options.length ? '<button class="link" data-action="moreThemes">Outros temas</button>' : ''}
           <button class="link" data-action="toggleCustom">${S.customOpen ? 'Fechar' : 'Escrever um tema'}</button>
         </div>
         ${S.customOpen ? `
@@ -358,7 +421,7 @@
   function flipsView(st) {
     if (!st.flips.length) return '';
     let prev = null;
-    const total = st.players.length;
+    const total = st.players.filter((p) => p.playing).length;
     const items = st.flips.map((f) => {
       const p = st.players.find((x) => x.id === f.id);
       const drop = prev != null && f.number < prev;
@@ -375,7 +438,8 @@
 
   function roundView(st) {
     const isHost = st.me === st.hostId;
-    const allFlipped = st.players.length > 0 && st.players.every((p) => p.revealed);
+    const inLine = st.players.filter((p) => p.playing && !p.away);
+    const allFlipped = inLine.length > 0 && inLine.every((p) => p.revealed);
     return `
       ${topBar(st)}
       <main class="stage round ${st.myRevealed ? 'is-flipped' : ''}">
@@ -392,6 +456,44 @@
       </main>`;
   }
 
+  // ---------- tirar alguém da mesa (votação) ----------
+
+  /** Votação em andamento em que eu ainda não votei: aviso para a mesa decidir junto. */
+  function kickBanners(st) {
+    if (!S.room) return '';
+    return st.players
+      .filter((p) => p.id !== st.me)
+      .map((p) => ({ p, k: S.room.kickStatus(p.id) }))
+      .filter(({ k }) => k.votes > 0 && !k.mine)
+      .map(({ p, k }) => `<div class="banner"><span>Votação para tirar <b>${h(p.name)}</b> da mesa: ${k.votes} de ${k.needed}.</span> <button class="link" data-action="kick" data-id="${h(p.id)}" data-vote="true">Votar também</button></div>`)
+      .join('');
+  }
+
+  function peopleSheet(st) {
+    const others = st.players.filter((p) => p.id !== st.me);
+    const fresh = S.peopleFresh;
+    S.peopleFresh = false;
+    return `
+      <div class="sheet-bg" data-action="peopleClose"></div>
+      <section class="sheet${fresh ? ' fresh' : ''}" role="dialog" aria-label="Pessoas na mesa">
+        <h3>Pessoas na mesa</h3>
+        <p class="hint">Alguém foi embora ou o celular sumiu? A mesa vota: a pessoa sai com os votos de metade da mesa (pelo menos 2).</p>
+        <ul class="kick-list">
+          ${others.length ? others.map((p) => {
+            const k = S.room.kickStatus(p.id);
+            const status = [p.id === st.hostId ? 'organiza' : '', p.away ? 'ausente' : p.online ? '' : 'sem conexão'].filter(Boolean).join(', ');
+            return `
+              <li>
+                <span class="dot" style="--c:${p.color}">${initial(p.name)}</span>
+                <span class="kick-name">${h(p.name)}${status ? `<small>${status}</small>` : ''}${k.votes ? `<small>${k.votes} de ${k.needed} votos para sair</small>` : ''}</span>
+                <button class="kick-btn${k.mine ? ' on' : ''}" data-action="kick" data-id="${h(p.id)}" data-vote="${!k.mine}">${k.mine ? 'Desfazer voto' : 'Votar para tirar'}</button>
+              </li>`;
+          }).join('') : '<li class="kick-empty">Só você por aqui.</li>'}
+        </ul>
+        <button class="btn ghost wide" data-action="peopleClose">Fechar</button>
+      </section>`;
+  }
+
   // ---------- render ----------
 
   function render() {
@@ -401,8 +503,9 @@
     const sel = focusKey && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
 
     let key, html;
-    if (!S.session) { key = 'home'; html = homeView(); }
-    else if (!st) { key = 'loading'; html = '<div class="loading">Entrando na sala…</div>'; }
+    if (!S.room) { key = 'home'; html = homeView(); }
+    else if (S.claim) { key = 'claim'; html = claimView(); }
+    else if (!st) { key = 'loading'; html = `<div class="loading"><p>${S.room.found === 'searching' ? 'Procurando a sala…' : 'Entrando na sala…'}</p><button class="btn ghost" data-action="cancelSearch">Cancelar</button></div>`; }
     else if (st.phase === 'lobby') { key = 'lobby'; html = lobbyView(st); }
     else { key = `round:${st.round}`; html = roundView(st); }
 
@@ -494,33 +597,21 @@
         return;
       }
       store.set('notas:name', name);
-      if (S.busy) return;
-      const btn = e.target.querySelector('[type="submit"]');
-      const label = btn.textContent;
-      S.busy = true;
-      btn.disabled = true;
-      btn.textContent = S.homeMode === 'join' ? 'Procurando a sala…' : 'Abrindo a sala…';
       try {
         if (S.homeMode === 'join') {
-          const code = (S.drafts.code || '').trim();
+          const code = Salas.normalizeCode(S.drafts.code || '');
           if (code.length !== 4) throw new Error('O código tem 4 letras.');
-          await joinRoom(code, name);
+          joinRoom(code, name);
         } else {
           const range = readRange();
           store.set('notas:min', range.min);
           store.set('notas:max', range.max);
-          await createRoom(name, range);
+          createRoom(name, range);
         }
         S.homeError = '';
-        history.replaceState(null, '', `${basePath}?sala=${S.session.code}`);
       } catch (err) {
-        if (S.net) S.net.close();
-        S.net = null;
+        closeRoom();
         S.homeError = err.message;
-      } finally {
-        S.busy = false;
-        btn.disabled = false;
-        btn.textContent = label;
       }
       render();
     }
@@ -597,7 +688,7 @@
         if (S.customOpen) $app.querySelector('[data-draft="ct"]').focus();
         break;
       case 'pickOption': {
-        const o = st.options[Number(el.dataset.i)];
+        const o = S.options[Number(el.dataset.i)];
         if (o) act('pickTheme', { theme: o });
         break;
       }
@@ -614,18 +705,68 @@
         }
         break;
       }
-      case 'leave':
-        if (S.session.host) {
-          if (!confirm('Encerrar a sala? Ela roda no seu celular, então acaba para todo mundo.')) return;
-          leaveLocal();
-        } else {
-          if (!confirm('Sair desta sala?')) return;
-          act('leave').finally(leaveLocal);
+      case 'leave': {
+        if (!confirm('Sair desta sala? Os outros continuam jogando.')) return;
+        const room = S.room;
+        S.room = null; // a saída é minha: não tratar como "saí em outro aparelho"
+        try { room.leave(); } catch { /* já tinha saído */ }
+        room.close();
+        goHome();
+        break;
+      }
+      case 'people':
+        S.peopleOpen = !S.peopleOpen;
+        S.peopleFresh = S.peopleOpen; // anima só ao abrir (a tela redesenha a cada novidade da sala)
+        render();
+        break;
+      case 'peopleClose':
+        S.peopleOpen = false;
+        render();
+        break;
+      case 'kick': {
+        const p = st.players.find((x) => x.id === el.dataset.id);
+        if (!p) return;
+        const yes = el.dataset.vote === 'true';
+        if (yes && !confirm(`Votar para tirar ${p.name} da mesa?`)) return;
+        try {
+          if (S.room.voteKick(p.id, yes)) toast(`${p.name} saiu da mesa.`);
+        } catch (err) {
+          toast(err.message);
         }
         break;
+      }
+      case 'cancelSearch':
+        goHome(S.room ? S.room.code : '');
+        break;
+      case 'reload':
+        location.reload();
+        break;
+      case 'resume':
+        openRoom(el.dataset.code);
+        break;
+      case 'claim':
+        try {
+          S.room.claim(S.claim.id);
+          S.claim = null;
+          onRoomChange();
+        } catch (err) {
+          goHome(S.room.code, err.message);
+        }
+        break;
+      case 'claimCancel':
+        goHome(S.room.code, 'Escolha outro nome para entrar.');
+        break;
+      case 'moreThemes':
+        S.options = drawThemes();
+        render();
+        break;
+      case 'changeTheme':
+        S.options = drawThemes();
+        act('changeTheme');
+        break;
       case 'next':
-        if (!st.players.every((p) => p.revealed) && !confirm('Nem todo mundo virou a carta. Começar outra rodada mesmo assim?')) return;
-        act('next');
+        if (!st.players.filter((p) => p.playing && !p.away).every((p) => p.revealed) && !confirm('Nem todo mundo virou a carta. Começar outra rodada mesmo assim?')) return;
+        act('next', { round: st.round });
         break;
       case 'lobby':
         if (!confirm('Voltar à sala? A rodada atual termina.')) return;
@@ -653,7 +794,7 @@
   // Mantém a tela acesa enquanto o celular está na mesa.
   let wakeLock = null;
   async function keepAwake() {
-    if (!S.session || wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    if (!S.state || wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
     try {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
@@ -664,6 +805,8 @@
 
   // ---------- início ----------
 
-  render();
-  if (S.session) resume();
+  // Abriu pelo link da sala (ou recarregou): se este celular já está nela, volta direto.
+  const urlCode = Salas.normalizeCode(params.get('sala') || '');
+  if (urlCode && Salas.recentRooms(GAME.id).some((r) => r.code === urlCode && r.playerId)) openRoom(urlCode);
+  else render();
 })();

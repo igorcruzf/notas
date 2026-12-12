@@ -30,12 +30,20 @@ python tools/pdf-para-temas.py temas.pdf > meus-temas.txt
 
 ## Como funciona
 
-É um site 100% estático (serve no GitHub Pages). Quem cria a sala hospeda a partida no próprio navegador, e os outros celulares se conectam direto nele via WebRTC ([PeerJS](https://peerjs.com/), usando o servidor público de sinalização deles). Por isso **quem criou a sala precisa deixar a página aberta** durante o jogo. Se essa pessoa recarregar a página, a sala volta sozinha.
+É um site 100% estático (serve no GitHub Pages). A partida não mora em nenhum celular específico: é um log de eventos que todos os aparelhos da sala guardam e trocam entre si pela [biblioteca de salas da Igoteca](https://github.com/igorcruzf/academia_boardgame_backend) (`vendor/salas.js`), usando o retransmissor da Igoteca e dois brokers MQTT públicos ao mesmo tempo. Por isso:
+
+- **fechar a aba ou o navegador não tira ninguém do jogo**: abrindo o site de novo aparece "Voltar para a sala";
+- entrar com o mesmo nome em outro celular pergunta "é você?" e continua de onde parou;
+- quem organiza pode sair: a próxima pessoa que chegou assume;
+- quem some por mais de um minuto fica "ausente" e o jogo não fica esperando por essa pessoa;
+- em **Pessoas**, a mesa pode votar para tirar alguém: sai com os votos de metade da mesa (pelo menos 2).
+
+As sugestões de tema saem dos temas do celular de quem organiza a rodada (inclusive os importados).
 
 | Arquivo | O que faz |
 |---|---|
 | `game.js` | Regras, sorteio e o que cada celular pode ver |
-| `net.js` | Conexão entre os celulares (a mesma do Sem eco) |
+| `vendor/salas.js` | Biblioteca de salas (cópia de `lib/dist/salas.js` do repositório do backend) |
 | `app.js` | Telas |
 | `themes.js` | Sugestões de tema (edite à vontade) |
 | `tools/pdf-para-temas.py` | Converte um PDF de temas para importação |

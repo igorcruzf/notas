@@ -1,10 +1,11 @@
-// Notas — regras da sala. Roda no navegador de quem cria a sala (e no Node, para testes).
+// Notas — regras do jogo.
 //
-// O jogo: cada um recebe um número secreto dentro da faixa da sala. O grupo
-// recebe um tema, cada um fala algo do tema que "vale" o seu número, e todos
-// colocam os celulares em fila na mesa, do menor para o maior. No fim cada um
-// vira a carta no próprio celular. O app não sabe onde cada celular está:
-// quem confere a fila é o grupo.
+// A partida é um log de eventos que todos os celulares têm (biblioteca salas.js). Cada celular
+// aplica os mesmos eventos na mesma ordem com estas regras e chega ao mesmo estado: não existe
+// mais "quem criou a sala" segurando o jogo. Os sorteios usam ctx.random, igual em todos.
+//
+// Quem está na sala vem de ctx.roster. Quem organiza (escolhe tema, começa rodada) é o primeiro
+// a ter chegado que ainda está participando: se essa pessoa sair, a próxima assume.
 (function (root) {
   'use strict';
 
@@ -13,35 +14,10 @@
   const RANGE_LIMIT = 9999;
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8', '#FFC9A8', '#9FB4FF', '#D4F28A'];
 
-  // ---------- utilidades ----------
-
-  function randomInt(n) {
-    const buf = new Uint32Array(1);
-    globalThis.crypto.getRandomValues(buf);
-    return buf[0] % n;
-  }
-
-  function uid() {
-    const chars = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    return Array.from({ length: 12 }, () => chars[randomInt(chars.length)]).join('');
-  }
-
-  function roomCode() {
-    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    return Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join('');
-  }
-
-  function shuffle(arr) {
-    const a = arr.slice();
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = randomInt(i + 1);
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-  }
+  /** Ações que só valem na rodada em que foram feitas (levam `round`). */
+  const IN_ROUND = ['next', 'pickTheme', 'changeTheme', 'reveal', 'hide'];
 
   const clean = (text, max) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
-  const cleanName = (name) => clean(name, 18);
 
   function cleanTheme(th) {
     if (!th) return null;
@@ -50,256 +26,208 @@
     return { t, lo: clean(th.lo, 60), hi: clean(th.hi, 60) };
   }
 
+  class GameError extends Error {}
+  const fail = (msg) => {
+    throw new GameError(msg);
+  };
+
   /** Valida a faixa de números. Devolve {min, max} ou lança GameError. */
   function parseRange(min, max) {
     const blank = (v) => v == null || String(v).trim() === '';
     const a = blank(min) ? NaN : Number(min);
     const b = blank(max) ? NaN : Number(max);
-    if (!Number.isInteger(a) || !Number.isInteger(b)) throw new GameError('Use números inteiros na faixa.');
-    if (a < -RANGE_LIMIT || b > RANGE_LIMIT) throw new GameError(`A faixa vai de ${-RANGE_LIMIT} a ${RANGE_LIMIT}.`);
-    if (b <= a) throw new GameError('O número final precisa ser maior que o inicial.');
+    if (!Number.isInteger(a) || !Number.isInteger(b)) fail('Use números inteiros na faixa.');
+    if (a < -RANGE_LIMIT || b > RANGE_LIMIT) fail(`A faixa vai de ${-RANGE_LIMIT} a ${RANGE_LIMIT}.`);
+    if (b <= a) fail('O número final precisa ser maior que o inicial.');
     return { min: a, max: b };
   }
 
-  class GameError extends Error {}
+  // ---------- regras ----------
 
-  // ---------- sala ----------
+  const isHost = (ctx, pid) => {
+    const host = ctx.roster.host();
+    return Boolean(host && host.id === pid);
+  };
 
-  class Room {
-    constructor(themes, data) {
-      this.themes = themes || [];
-      this.onChange = () => {};
-      Object.assign(
-        this,
-        {
-          code: roomCode(),
-          min: 1,
-          max: 100,
-          players: [],
-          hostId: null,
+  function freeNumber(st, ctx) {
+    const taken = new Set(Object.values(st.numbers));
+    const size = st.max - st.min + 1;
+    if (taken.size >= size) fail('Não sobrou número para mais ninguém nesta faixa.');
+    if (taken.size < size / 2) {
+      for (;;) {
+        const n = st.min + ctx.randomInt(size);
+        if (!taken.has(n)) return n;
+      }
+    }
+    const free = [];
+    for (let n = st.min; n <= st.max; n++) if (!taken.has(n)) free.push(n);
+    return free[ctx.randomInt(free.length)];
+  }
+
+  function newRound(st, ctx) {
+    const people = ctx.roster.active();
+    if (people.length > st.max - st.min + 1) fail(`A faixa ${st.min}–${st.max} tem menos números que jogadores.`);
+    st.numbers = {};
+    for (const p of people) st.numbers[p.id] = freeNumber(st, ctx);
+    st.revealed = {};
+    st.revealCount = 0;
+    st.round += 1;
+    st.phase = 'round';
+    st.theme = null;
+  }
+
+  function definition() {
+    return {
+      id: 'notas',
+      // suba quando mudar o resultado de algum evento (celulares com versões diferentes divergiriam)
+      version: 1,
+      maxPlayers: MAX_PLAYERS,
+
+      setup(options) {
+        let range = { min: 1, max: 100 };
+        try {
+          range = parseRange(options && options.min, options && options.max);
+        } catch {
+          /* opções inválidas: faixa padrão */
+        }
+        return {
+          ...range,
+          colors: {},
           phase: 'lobby', // 'lobby' | 'round'
           round: 0,
           theme: null,
-          options: [], // sugestões de tema mostradas para quem escolhe
-          themeQueue: [], // índices embaralhados de this.themes
           numbers: {}, // pid -> número
           revealed: {}, // pid -> ordem em que virou (1, 2, 3...)
           revealCount: 0,
-        },
-        data || {}
-      );
-      for (const p of this.players) p.online = 0;
-    }
+        };
+      },
 
-    toJSON() {
-      const { themes, onChange, ...rest } = this;
-      void themes; void onChange;
-      return rest;
-    }
+      apply(st, ev, ctx) {
+        const pid = ev.by;
+        const d = ev.data || {};
+        const hostOnly = () => {
+          if (!isHost(ctx, pid)) fail('Só quem organiza a sala pode fazer isso.');
+        };
+        // Ação feita olhando uma rodada que já acabou (ex.: virar a carta no instante em que
+        // começou outra rodada) não pode cair na rodada nova e revelar o número novo.
+        if (IN_ROUND.includes(ev.type) && d.round !== st.round) fail('Essa rodada já passou.');
+        switch (ev.type) {
+          // ---- quem está na sala (eventos da biblioteca) ----
+          case '$join': {
+            // Chegou no meio da rodada: recebe um número livre (ou não entra, se não sobrou).
+            if (st.phase === 'round' && st.numbers[pid] == null) st.numbers[pid] = freeNumber(st, ctx);
+            if (!st.colors[pid]) {
+              const used = new Set(Object.values(st.colors));
+              st.colors[pid] = COLORS.find((c) => !used.has(c)) || COLORS[Object.keys(st.colors).length % COLORS.length];
+            }
+            return;
+          }
+          case '$leave': {
+            delete st.numbers[d.player];
+            delete st.revealed[d.player];
+            return;
+          }
+          case '$away':
+          case '$back':
+          case '$rename':
+            // Ausente continua com o número: o celular dele pode estar na fila da mesa.
+            return;
 
-    // ---- jogadores ----
-
-    player(id) {
-      return this.players.find((p) => p.id === id);
-    }
-
-    join(name, pid) {
-      if (pid && this.player(pid)) return pid;
-      name = cleanName(name);
-      if (!name) throw new GameError('Escreva seu nome.');
-      if (this.players.length >= MAX_PLAYERS) throw new GameError('Essa sala está cheia.');
-      if (this.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new GameError('Já tem alguém com esse nome na sala.');
-      if (this.phase === 'round' && this.players.length >= this.max - this.min + 1) throw new GameError('Não sobrou número para mais ninguém nesta faixa.');
-      const used = new Set(this.players.map((p) => p.color));
-      const color = COLORS.find((c) => !used.has(c)) || COLORS[this.players.length % COLORS.length];
-      const p = { id: uid(), name, color, online: 0 };
-      this.players.push(p);
-      if (!this.hostId) this.hostId = p.id;
-      // quem chega no meio da rodada recebe um número que ainda não saiu
-      if (this.phase === 'round') this.numbers[p.id] = this.freeNumber();
-      this.changed();
-      return p.id;
-    }
-
-    connect(pid) {
-      const p = this.player(pid);
-      if (!p) return;
-      p.online += 1;
-      this.changed();
-    }
-
-    disconnect(pid) {
-      const p = this.player(pid);
-      if (!p) return;
-      p.online = Math.max(0, p.online - 1);
-      this.changed();
-    }
-
-    changed() {
-      this.onChange();
-    }
-
-    // ---- números e temas ----
-
-    freeNumber() {
-      const taken = new Set(Object.values(this.numbers));
-      const size = this.max - this.min + 1;
-      if (taken.size >= size) throw new GameError('Não sobrou número nesta faixa.');
-      // sorteio direto; com faixa quase cheia, cai para a lista de livres
-      if (taken.size < size / 2) {
-        for (;;) {
-          const n = this.min + randomInt(size);
-          if (!taken.has(n)) return n;
+          // ---- partida ----
+          case 'range': {
+            hostOnly();
+            if (st.phase !== 'lobby') fail('Mude a faixa entre as rodadas.');
+            const r = parseRange(d.min, d.max);
+            if (ctx.roster.active().length > r.max - r.min + 1) fail('Essa faixa tem menos números que jogadores.');
+            Object.assign(st, r);
+            return;
+          }
+          case 'start': {
+            hostOnly();
+            if (st.phase !== 'lobby') fail('A rodada já começou.');
+            if (ctx.roster.present().length < MIN_PLAYERS) fail(`Precisa de pelo menos ${MIN_PLAYERS} pessoas.`);
+            return newRound(st, ctx);
+          }
+          case 'next': {
+            hostOnly();
+            if (st.phase !== 'round') fail('Comece a rodada primeiro.');
+            return newRound(st, ctx);
+          }
+          case 'lobby': {
+            hostOnly();
+            st.phase = 'lobby';
+            st.theme = null;
+            st.numbers = {};
+            st.revealed = {};
+            st.revealCount = 0;
+            return;
+          }
+          case 'pickTheme': {
+            hostOnly();
+            if (st.phase !== 'round') fail('Comece a rodada primeiro.');
+            const th = cleanTheme(d.theme);
+            if (!th) fail('Escreva o tema.');
+            st.theme = th;
+            return;
+          }
+          case 'changeTheme': {
+            hostOnly();
+            if (st.phase !== 'round') fail('Comece a rodada primeiro.');
+            st.theme = null;
+            return;
+          }
+          case 'reveal': {
+            if (st.phase !== 'round') fail('A rodada ainda não começou.');
+            if (st.numbers[pid] == null) fail('Você entra na próxima rodada.');
+            if (!st.revealed[pid]) st.revealed[pid] = ++st.revealCount;
+            return;
+          }
+          case 'hide': {
+            if (st.phase !== 'round') fail('A rodada ainda não começou.');
+            delete st.revealed[pid];
+            return;
+          }
+          default:
+            fail('Ação desconhecida.');
         }
-      }
-      const free = [];
-      for (let n = this.min; n <= this.max; n++) if (!taken.has(n)) free.push(n);
-      return free[randomInt(free.length)];
-    }
-
-    deal() {
-      if (this.players.length > this.max - this.min + 1) {
-        throw new GameError(`A faixa ${this.min}–${this.max} tem menos números que jogadores.`);
-      }
-      this.numbers = {};
-      for (const p of this.players) this.numbers[p.id] = this.freeNumber();
-      this.revealed = {};
-      this.revealCount = 0;
-    }
-
-    nextThemes(count) {
-      const out = [];
-      if (!this.themes.length) return out;
-      for (let guard = 0; out.length < count && guard < count * 3; guard++) {
-        if (!this.themeQueue.length) this.themeQueue = shuffle(this.themes.map((_, i) => i));
-        const idx = this.themeQueue.shift();
-        if (this.themes[idx] && !out.includes(idx)) out.push(idx);
-      }
-      return out.map((i) => this.themes[i]);
-    }
-
-    newRound() {
-      this.deal();
-      this.round += 1;
-      this.phase = 'round';
-      this.theme = null;
-      this.options = this.nextThemes(3);
-    }
-
-    // ---- ações ----
-
-    act(pid, body) {
-      const me = this.player(pid);
-      if (!me) throw new GameError('Você não está nesta sala.');
-      const isHost = pid === this.hostId;
-      const hostOnly = () => {
-        if (!isHost) throw new GameError('Só quem criou a sala pode fazer isso.');
-      };
-      switch (body.type) {
-        case 'range': {
-          hostOnly();
-          if (this.phase !== 'lobby') throw new GameError('Mude a faixa entre as rodadas.');
-          Object.assign(this, parseRange(body.min, body.max));
-          break;
-        }
-        case 'start': {
-          hostOnly();
-          if (this.players.length < MIN_PLAYERS) throw new GameError(`Precisa de pelo menos ${MIN_PLAYERS} pessoas.`);
-          this.newRound();
-          break;
-        }
-        case 'next': {
-          hostOnly();
-          this.newRound();
-          break;
-        }
-        case 'lobby': {
-          hostOnly();
-          this.phase = 'lobby';
-          this.theme = null;
-          this.options = [];
-          this.numbers = {};
-          this.revealed = {};
-          this.revealCount = 0;
-          break;
-        }
-        case 'moreThemes': {
-          hostOnly();
-          if (this.phase !== 'round') throw new GameError('Comece a rodada primeiro.');
-          this.options = this.nextThemes(3);
-          break;
-        }
-        case 'pickTheme': {
-          hostOnly();
-          if (this.phase !== 'round') throw new GameError('Comece a rodada primeiro.');
-          const th = cleanTheme(body.theme);
-          if (!th) throw new GameError('Escreva o tema.');
-          this.theme = th;
-          this.options = [];
-          break;
-        }
-        case 'changeTheme': {
-          hostOnly();
-          if (this.phase !== 'round') throw new GameError('Comece a rodada primeiro.');
-          this.theme = null;
-          this.options = this.nextThemes(3);
-          break;
-        }
-        case 'reveal': {
-          if (this.phase !== 'round') throw new GameError('A rodada ainda não começou.');
-          if (!this.revealed[pid]) this.revealed[pid] = ++this.revealCount;
-          break;
-        }
-        case 'hide': {
-          if (this.phase !== 'round') return;
-          delete this.revealed[pid];
-          break;
-        }
-        case 'leave': {
-          if (isHost) throw new GameError('Quem criou a sala encerra a sala em vez de sair.');
-          this.players = this.players.filter((p) => p.id !== pid);
-          delete this.numbers[pid];
-          delete this.revealed[pid];
-          break;
-        }
-        default:
-          throw new GameError('Ação desconhecida.');
-      }
-      this.changed();
-    }
-
-    // ---- o que cada celular recebe (o número dos outros só depois de virado) ----
-
-    viewFor(pid) {
-      const flips = Object.entries(this.revealed)
-        .sort((a, b) => a[1] - b[1])
-        .map(([id]) => ({ id, number: this.numbers[id] }))
-        .filter((f) => f.number != null && this.player(f.id));
-      return {
-        code: this.code,
-        me: pid,
-        hostId: this.hostId,
-        phase: this.phase,
-        round: this.round,
-        min: this.min,
-        max: this.max,
-        minPlayers: MIN_PLAYERS,
-        maxPlayers: MAX_PLAYERS,
-        theme: this.theme,
-        options: pid === this.hostId ? this.options : [],
-        myNumber: this.phase === 'round' ? this.numbers[pid] ?? null : null,
-        myRevealed: Boolean(this.revealed[pid]),
-        flips,
-        players: this.players.map((p) => ({
-          id: p.id,
-          name: p.name,
-          color: p.color,
-          online: p.online > 0,
-          revealed: Boolean(this.revealed[p.id]),
-        })),
-      };
-    }
+      },
+    };
   }
+
+  // ---------- visão de cada jogador (o número dos outros só aparece quando viram) ----------
+
+  function viewFor(st, pid, roster, isOnline) {
+    const host = roster.host();
+    const flips = Object.entries(st.revealed)
+      .sort((a, b) => a[1] - b[1])
+      .map(([id]) => ({ id, number: st.numbers[id] }))
+      .filter((f) => f.number != null && roster.get(f.id) && !roster.get(f.id).left);
+    return {
+      me: pid,
+      hostId: host ? host.id : null,
+      phase: st.phase,
+      round: st.round,
+      min: st.min,
+      max: st.max,
+      minPlayers: MIN_PLAYERS,
+      maxPlayers: MAX_PLAYERS,
+      theme: st.theme,
+      myNumber: st.phase === 'round' ? st.numbers[pid] ?? null : null,
+      myRevealed: Boolean(st.revealed[pid]),
+      flips,
+      players: roster.active().map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: st.colors[p.id] || COLORS[0],
+        online: isOnline(p.id),
+        away: p.away,
+        playing: st.numbers[p.id] != null,
+        revealed: Boolean(st.revealed[p.id]),
+      })),
+    };
+  }
+
+  // ---------- temas (sugestões ficam só no celular de quem organiza) ----------
 
   /**
    * Lê temas colados pelo usuário. Uma linha por tema:
@@ -313,7 +241,7 @@
       try {
         return JSON.parse(raw).map(cleanTheme).filter(Boolean);
       } catch {
-        throw new GameError('O JSON de temas não está válido.');
+        fail('O JSON de temas não está válido.');
       }
     }
     return raw
@@ -327,7 +255,33 @@
       .filter(Boolean);
   }
 
-  const api = { Room, GameError, roomCode, parseRange, parseThemes, MIN_PLAYERS, MAX_PLAYERS };
+  /** Baralho de sugestões: não repete até passar pela lista toda. */
+  class ThemeDeck {
+    constructor(themes, random = Math.random) {
+      this.themes = themes || [];
+      this.random = random;
+      this.queue = [];
+    }
+
+    next(count) {
+      const out = [];
+      if (!this.themes.length) return out;
+      for (let guard = 0; out.length < count && guard < count * 3; guard++) {
+        if (!this.queue.length) {
+          this.queue = this.themes.map((_, i) => i);
+          for (let i = this.queue.length - 1; i > 0; i--) {
+            const j = Math.floor(this.random() * (i + 1));
+            [this.queue[i], this.queue[j]] = [this.queue[j], this.queue[i]];
+          }
+        }
+        const idx = this.queue.shift();
+        if (this.themes[idx] && !out.includes(idx)) out.push(idx);
+      }
+      return out.map((i) => this.themes[i]);
+    }
+  }
+
+  const api = { definition, viewFor, GameError, parseRange, parseThemes, ThemeDeck, MIN_PLAYERS, MAX_PLAYERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NotasGame = api;
 })(typeof window !== 'undefined' ? window : globalThis);
