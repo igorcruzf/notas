@@ -9,7 +9,7 @@ Jogo cooperativo para jogar presencialmente, cada pessoa no seu celular.
 5. Coloquem os celulares em fila na mesa, do menor para o maior, sem falar números.
 6. Cada um toca em **Virar carta**, de uma ponta da fila até a outra. O número aparece grande e colorido, do azul (baixo) ao vermelho (alto).
 
-O app não sabe onde cada celular está na mesa: quem confere a fila é o grupo. Se virarem um por vez seguindo a fila, a lista "Ordem em que viraram" marca com ✕ todo número menor que o anterior.
+O app não sabe onde cada celular está na mesa: quem confere a fila é o grupo. Se virarem um por vez seguindo a fila do menor para o maior, a lista "Ordem em que viraram" marca com ✕ todo número menor que o anterior.
 
 ## Temas próprios
 

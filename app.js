@@ -39,6 +39,41 @@
   const initial = (name) => h((name || '?').trim().charAt(0).toUpperCase());
 
   let toastTimer;
+  const phaseKey = () => (S.state ? S.state.round : null);
+  // Confirmação dentro da página: o confirm() nativo é bloqueado em alguns navegadores embutidos
+  // (link aberto dentro de outro app) e a pergunta some sem a pessoa conseguir responder.
+  // A resposta só vale para o momento da pergunta: se a partida andou enquanto a caixa estava
+  // aberta, o "Sim" não faz nada (a ação sairia carimbada com a fase nova).
+  // anyPhase: perguntas que não dependem da fase (sair, tirar alguém, coisas só deste celular).
+  function ask(message, okLabel = 'Sim', { anyPhase = false } = {}) {
+    const at = phaseKey();
+    return new Promise((resolve) => {
+      const d = document.createElement('dialog');
+      if (typeof d.showModal !== 'function') return resolve(confirm(message)); // navegador sem <dialog>
+      d.className = 'ask-dialog';
+      d.innerHTML = '<p class="ask-msg"></p><div class="ask-actions"><button class="btn ghost" type="button" value="no">Cancelar</button><button class="btn primary" type="button" value="yes"></button></div>';
+      d.querySelector('.ask-msg').textContent = message;
+      d.querySelector('[value=yes]').textContent = okLabel;
+      d.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (b) return d.close(b.value);
+        const r = d.getBoundingClientRect();
+        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        if (!inside) d.close('no'); // tocou fora da caixa
+      });
+      d.addEventListener('close', () => {
+        d.remove();
+        const yes = d.returnValue === 'yes';
+        const moved = !anyPhase && phaseKey() !== at;
+        if (yes && moved) toast('A partida andou enquanto você decidia. Confira e tente de novo.');
+        resolve(yes && !moved);
+      });
+      document.body.append(d);
+      d.showModal();
+      d.querySelector('[value=no]').focus(); // Enter sem querer não confirma nada destrutivo
+    });
+  }
+
   function toast(msg) {
     $toast.textContent = msg;
     $toast.classList.add('show');
@@ -432,7 +467,7 @@
       <section class="flips">
         <p class="label">Ordem em que viraram · ${st.flips.length} de ${total}</p>
         <ol>${items.join('')}</ol>
-        <p class="hint">Se virarem um por vez seguindo a fila, um número menor que o anterior aparece marcado.</p>
+        <p class="hint">Se virarem um por vez seguindo a fila do menor para o maior, um número menor que o anterior aparece marcado.</p>
       </section>`;
   }
 
@@ -672,7 +707,7 @@
         break;
       }
       case 'clearImport':
-        if (!confirm('Apagar os temas importados deste celular?')) return;
+        if (!(await ask('Apagar os temas importados deste celular?', 'Sim', { anyPhase: true }))) return;
         store.set('notas:mythemes', []);
         render();
         break;
@@ -706,7 +741,7 @@
         break;
       }
       case 'leave': {
-        if (!confirm('Sair desta sala? Os outros continuam jogando.')) return;
+        if (!(await ask('Sair desta sala? Os outros continuam jogando.', 'Sim', { anyPhase: true }))) return;
         const room = S.room;
         S.room = null; // a saída é minha: não tratar como "saí em outro aparelho"
         try { room.leave(); } catch { /* já tinha saído */ }
@@ -727,7 +762,7 @@
         const p = st.players.find((x) => x.id === el.dataset.id);
         if (!p) return;
         const yes = el.dataset.vote === 'true';
-        if (yes && !confirm(`Votar para tirar ${p.name} da mesa?`)) return;
+        if (yes && !(await ask(`Votar para tirar ${p.name} da mesa?`, 'Sim', { anyPhase: true }))) return;
         try {
           if (S.room.voteKick(p.id, yes)) toast(`${p.name} saiu da mesa.`);
         } catch (err) {
@@ -765,11 +800,11 @@
         act('changeTheme');
         break;
       case 'next':
-        if (!st.players.filter((p) => p.playing && !p.away).every((p) => p.revealed) && !confirm('Nem todo mundo virou a carta. Começar outra rodada mesmo assim?')) return;
+        if (!st.players.filter((p) => p.playing && !p.away).every((p) => p.revealed) && !(await ask('Nem todo mundo virou a carta. Começar outra rodada mesmo assim?'))) return;
         act('next', { round: st.round });
         break;
       case 'lobby':
-        if (!confirm('Voltar à sala? A rodada atual termina.')) return;
+        if (!(await ask('Voltar à sala? A rodada atual termina.'))) return;
         act('lobby');
         break;
       default:
