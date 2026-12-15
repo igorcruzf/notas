@@ -215,6 +215,12 @@ form .btn.primary { width: 100%; padding: 16px; font-size: 18px; }
 .stage.claim .btn.ghost { width: 100%; }
 
 /* ---------- Igoteca ---------- */
+.howto { margin-top: 14px; border: 1px solid var(--line); border-radius: var(--radius); padding: 2px 16px; }
+.howto summary { font-weight: 700; padding: 12px 0; cursor: pointer; }
+.howto ol { margin: 0 0 14px; padding-left: 22px; line-height: 1.5; color: var(--muted); }
+.howto li { margin-bottom: 8px; }
+.howto li::marker { color: var(--amber); font-weight: 900; }
+.howto b { color: var(--paper); }
 .igoteca-link { display: block; text-align: center; margin: 22px 0 6px; color: var(--muted); text-decoration: none; font-size: 15px; }
 .igoteca-link b { color: var(--amber); }
 .igoteca-link::before { content: '← '; }

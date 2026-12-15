@@ -297,6 +297,16 @@
           ${S.homeError ? `<p class="error" role="alert">${h(S.homeError)}</p>` : ''}
           <button type="submit" class="btn primary">${join ? 'Entrar na sala' : 'Criar sala'}</button>
         </form>
+        <details class="howto">
+          <summary>Como se joga</summary>
+          <ol>
+            <li>Cada pessoa abre o site no próprio celular e entra na mesma sala. Precisa de 2 ou mais. Todos jogam juntos: ou a mesa inteira acerta, ou ninguém.</li>
+            <li>A cada rodada, cada um recebe um <b>número secreto</b>, diferente dos outros. Segure a carta para ver o seu, sem mostrar para ninguém.</li>
+            <li>Quem organiza escolhe um <b>tema</b>, tipo “Coisas pesadas”. Cada um fala algo que combine com o seu número: quem tem 95 diz “um caminhão”; quem tem 3, “uma pena”. <b>Não vale falar números.</b></li>
+            <li>Conversem e ponham os celulares em fila na mesa, do <b>menor para o maior</b>.</li>
+            <li>Virem as cartas uma por vez, começando pela menor. O app marca todo número que saiu fora de ordem. Nenhum marcado? A mesa venceu a rodada.</li>
+          </ol>
+        </details>
         <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>
       </main>`;
   }
