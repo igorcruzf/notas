@@ -36,7 +36,7 @@ python tools/pdf-para-temas.py temas.pdf > meus-temas.txt
 - entrar com o mesmo nome em outro celular pergunta "é você?" e continua de onde parou;
 - quem organiza pode sair: a próxima pessoa que chegou assume;
 - quem some por mais de um minuto fica "ausente" e o jogo não fica esperando por essa pessoa;
-- em **Pessoas**, a mesa pode votar para tirar alguém: sai com os votos de metade da mesa (pelo menos 2).
+- na aba **Mesa**, dá para votar e tirar alguém: sai com os votos de metade da mesa (pelo menos 2).
 
 As sugestões de tema saem dos temas do celular de quem organiza a rodada (inclusive os importados).
 
