@@ -5,7 +5,6 @@ const Salas = require('../vendor/salas.js');
 const { definition, viewFor, parseRange, parseThemes, ThemeDeck } = require('../game.js');
 
 const GAME = definition();
-const IN_ROUND = ['next', 'pickTheme', 'changeTheme', 'reveal', 'hide'];
 
 function table(names, range = { min: 1, max: 100 }) {
   const events = [];
@@ -26,8 +25,8 @@ function table(names, range = { min: 1, max: 100 }) {
   const t = {
     ids,
     events,
-    // como o app: ação de rodada leva o número da rodada que a pessoa está vendo
-    act: (by, type, data) => push(type, by, IN_ROUND.includes(type) ? { round: t.st.round, ...data } : data),
+    // como o app: toda ação leva o `step` que a pessoa está vendo
+    act: (by, type, data) => push(type, by, type.startsWith('$') ? data : { step: t.st.step, ...data }),
     get d() {
       return Salas.derive(GAME, events);
     },
@@ -152,12 +151,12 @@ test('sugestões não repetem até passar pela lista toda', () => {
 test('virar a carta no instante em que outra rodada começa não revela o número novo', () => {
   const t = table(['Ana', 'Bia', 'Caio']);
   t.act('ana', 'start');
-  const old = t.st.round;
+  const old = t.st.step;
   t.act('ana', 'next');
-  assert.throws(() => t.act('bia', 'reveal', { round: old }), /já passou/);
+  assert.throws(() => t.act('bia', 'reveal', { step: old }), /já passou/);
   assert.equal(t.view('ana').flips.length, 0);
   assert.throws(() => t.act('ana', 'start'), /já começou/);
-  assert.throws(() => t.act('ana', 'next', { round: old }), /já passou/, 'dois toques em "nova rodada" não pulam duas');
+  assert.throws(() => t.act('ana', 'next', { step: old }), /já passou/, 'dois toques em "nova rodada" não pulam duas');
 });
 
 test('mesa vota e tira alguém: some da fila e o número volta a ficar livre', () => {
@@ -170,4 +169,19 @@ test('mesa vota e tira alguém: some da fila e o número volta a ficar livre', (
   assert.ok(!t.view('ana').players.some((p) => p.id === 'duda'));
   t.act('edu', '$join', { name: 'Edu' }); // cabe de novo na faixa 1–4
   assert.ok(t.view('edu').myNumber != null);
+});
+
+test('quem organiza encerra a rodada: volta para a espera sem tema, número nem carta virada', () => {
+  const t = table(['Ana', 'Bia', 'Caio']);
+  t.act('ana', 'start');
+  t.act('ana', 'pickTheme', { theme: { t: 'Animais' } });
+  t.act('bia', 'reveal');
+  assert.throws(() => t.act('bia', 'lobby'), /Só quem organiza/);
+  t.act('ana', 'lobby');
+  const v = t.view('bia');
+  assert.deepStrictEqual([v.phase, v.theme, v.myNumber, v.myRevealed, v.flips], ['lobby', null, null, false, []]);
+  t.act('ana', 'range', { min: 1, max: 10 });
+  t.act('ana', 'start');
+  assert.strictEqual(t.view('bia').round, 2);
+  assert.ok(t.view('bia').myNumber <= 10);
 });

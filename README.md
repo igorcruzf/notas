@@ -13,7 +13,7 @@ O app não sabe onde cada celular está na mesa: quem confere a fila é o grupo.
 
 ## Temas próprios
 
-Em **Criar sala > Importar meus temas**, cole uma linha por tema:
+Na tela inicial, toque em **Importar meus temas** e cole uma linha por tema:
 
 ```
 Coisas pesadas | levinho | pesadíssimo
@@ -36,7 +36,7 @@ python tools/pdf-para-temas.py temas.pdf > meus-temas.txt
 - entrar com o mesmo nome em outro celular pergunta "é você?" e continua de onde parou;
 - quem organiza pode sair: a próxima pessoa que chegou assume;
 - quem some por mais de um minuto fica "ausente" e o jogo não fica esperando por essa pessoa;
-- na aba **Mesa**, dá para votar e tirar alguém: sai com os votos de metade da mesa (pelo menos 2).
+- na aba **Mesa**, dá para votar e tirar alguém: sai com os votos de metade da mesa (pelo menos 2). É por ela também que quem organiza encerra a rodada e volta para a espera.
 
 As sugestões de tema saem dos temas do celular de quem organiza a rodada (inclusive os importados).
 
@@ -45,6 +45,7 @@ As sugestões de tema saem dos temas do celular de quem organiza a rodada (inclu
 | `game.js` | Regras, sorteio e o que cada celular pode ver |
 | `vendor/salas.js` | Biblioteca de salas (cópia de `lib/dist/salas.js` do repositório do backend) |
 | `app.js` | Telas |
+| `/base.js` e `/mesa.js` | Da [Igoteca](https://github.com/igorcruzf/igorcruzf.github.io), iguais para todos os jogos: a sala, os toques e a arrumação da tela; a aba **Mesa** |
 | `themes.js` | Sugestões de tema (edite à vontade) |
 | `tools/pdf-para-temas.py` | Converte um PDF de temas para importação |
 
@@ -54,3 +55,5 @@ As sugestões de tema saem dos temas do celular de quem organiza a rodada (inclu
 npm start    # http://localhost:3100
 npm test     # regras do jogo
 ```
+
+`/base.js` e `/mesa.js` vêm da pasta `igorcruzf.github.io`, se ela estiver ao lado desta, ou do site.

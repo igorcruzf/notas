@@ -14,8 +14,11 @@
   const RANGE_LIMIT = 9999;
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8', '#FFC9A8', '#9FB4FF', '#D4F28A'];
 
-  /** Ações que só valem na rodada em que foram feitas (levam `round`). */
-  const IN_ROUND = ['next', 'pickTheme', 'changeTheme', 'reveal', 'hide'];
+  /** Rodada nova, ou de volta à espera. O `step` sobe junto, e o que foi tocado olhando a tela de antes não vale mais. */
+  function go(st, phase) {
+    st.phase = phase;
+    st.step += 1;
+  }
 
   const clean = (text, max) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -72,15 +75,15 @@
     st.revealed = {};
     st.revealCount = 0;
     st.round += 1;
-    st.phase = 'round';
     st.theme = null;
+    go(st, 'round');
   }
 
   function definition() {
     return {
       id: 'notas',
       // suba quando mudar o resultado de algum evento (celulares com versões diferentes divergiriam)
-      version: 1,
+      version: 2,
       maxPlayers: MAX_PLAYERS,
 
       setup(options) {
@@ -94,6 +97,7 @@
           ...range,
           colors: {},
           phase: 'lobby', // 'lobby' | 'round'
+          step: 0,
           round: 0,
           theme: null,
           numbers: {}, // pid -> número
@@ -108,9 +112,9 @@
         const hostOnly = () => {
           if (!isHost(ctx, pid)) fail('Só quem organiza a sala pode fazer isso.');
         };
-        // Ação feita olhando uma rodada que já acabou (ex.: virar a carta no instante em que
-        // começou outra rodada) não pode cair na rodada nova e revelar o número novo.
-        if (IN_ROUND.includes(ev.type) && d.round !== st.round) fail('Essa rodada já passou.');
+        // Toque dado olhando a rodada de antes (virar a carta no instante em que outra começou) não pode cair na
+        // nova e mostrar o número novo.
+        if (!ev.type.startsWith('$') && d.step !== st.step) fail('Essa rodada já passou.');
         switch (ev.type) {
           // ---- quem está na sala (eventos da biblioteca) ----
           case '$join': {
@@ -155,12 +159,11 @@
           }
           case 'lobby': {
             hostOnly();
-            st.phase = 'lobby';
             st.theme = null;
             st.numbers = {};
             st.revealed = {};
             st.revealCount = 0;
-            return;
+            return go(st, 'lobby');
           }
           case 'pickTheme': {
             hostOnly();
@@ -206,6 +209,7 @@
       me: pid,
       hostId: host ? host.id : null,
       phase: st.phase,
+      step: st.step,
       round: st.round,
       min: st.min,
       max: st.max,
