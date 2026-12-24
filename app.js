@@ -19,6 +19,7 @@
     end: { ask: 'Encerrar a rodada? A mesa volta para a espera.', action: 'lobby' },
     note: (id) => (S.state.players.some((p) => p.id === id && p.revealed) ? 'virou a carta' : ''),
     home: homeView,
+    rules,
     screen: (st) => (st.phase === 'round' ? roundView(st) : lobbyView(st)),
     before: newRound,
     after: (st) => { S.faceUp = st.myRevealed; },
@@ -86,6 +87,18 @@
   const rangeInput = (draft, label) => `<label><span>${label}</span><input class="input" data-draft="${draft}" inputmode="numeric" pattern="-?[0-9]*" maxlength="5" autocomplete="off"></label>`;
   const rangeInputs = () => rangeInput('min', 'de') + rangeInput('max', 'até');
 
+  /** As regras: na tela inicial e na aba "Mesa", no meio da partida, onde todo mundo já entrou na sala. */
+  function rules(home) {
+    return `
+      <ol>
+        <li>${home ? 'Cada pessoa abre o site no próprio celular e entra na mesma sala. Precisa de 2 ou mais. ' : ''}Todos jogam juntos: ou a mesa inteira acerta, ou ninguém.</li>
+        <li>A cada rodada, cada um recebe um <b>número secreto</b>, diferente dos outros. Segure a carta para ver o seu, sem mostrar para ninguém.</li>
+        <li>Quem organiza escolhe um <b>tema</b>, tipo “Coisas pesadas”. Cada um fala algo que combine com o seu número: quem tem 95 diz “um caminhão”; quem tem 3, “uma pena”. <b>Não vale falar números.</b></li>
+        <li>Conversem e ponham os celulares em fila na mesa, do <b>menor para o maior</b>.</li>
+        <li>Virem as cartas uma por vez, começando pela menor. O app marca todo número que saiu fora de ordem. Nenhum marcado? A mesa venceu a rodada.</li>
+      </ol>`;
+  }
+
   function homeView() {
     return `
       <header class="hero">
@@ -103,16 +116,7 @@
           </div>
         </div>
         ${sourcesView()}`)}
-      <details class="howto">
-        <summary>Como se joga</summary>
-        <ol>
-          <li>Cada pessoa abre o site no próprio celular e entra na mesma sala. Precisa de 2 ou mais. Todos jogam juntos: ou a mesa inteira acerta, ou ninguém.</li>
-          <li>A cada rodada, cada um recebe um <b>número secreto</b>, diferente dos outros. Segure a carta para ver o seu, sem mostrar para ninguém.</li>
-          <li>Quem organiza escolhe um <b>tema</b>, tipo “Coisas pesadas”. Cada um fala algo que combine com o seu número: quem tem 95 diz “um caminhão”; quem tem 3, “uma pena”. <b>Não vale falar números.</b></li>
-          <li>Conversem e ponham os celulares em fila na mesa, do <b>menor para o maior</b>.</li>
-          <li>Virem as cartas uma por vez, começando pela menor. O app marca todo número que saiu fora de ordem. Nenhum marcado? A mesa venceu a rodada.</li>
-        </ol>
-      </details>
+      <details class="howto"><summary>Como se joga</summary>${rules(true)}</details>
       <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>`;
   }
 
