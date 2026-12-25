@@ -10,7 +10,6 @@
   'use strict';
 
   const MIN_PLAYERS = 2;
-  const MAX_PLAYERS = 15;
   const RANGE_LIMIT = 9999;
   const COLORS = ['#FFD84D', '#7FE3B8', '#FF9CC2', '#8FCBFF', '#FFB36B', '#C7A6FF', '#B6E86A', '#FF8C7A', '#6FE0E8', '#F2C2FF', '#E8D9A0', '#A8F0D8', '#FFC9A8', '#9FB4FF', '#D4F28A'];
 
@@ -83,8 +82,8 @@
     return {
       id: 'notas',
       // suba quando mudar o resultado de algum evento (celulares com versões diferentes divergiriam)
-      version: 2,
-      maxPlayers: MAX_PLAYERS,
+      version: 3,
+      // sem maxPlayers: entra quem quiser
 
       setup(options) {
         let range = { min: 1, max: 100 };
@@ -214,7 +213,6 @@
       min: st.min,
       max: st.max,
       minPlayers: MIN_PLAYERS,
-      maxPlayers: MAX_PLAYERS,
       theme: st.theme,
       myNumber: st.phase === 'round' ? st.numbers[pid] ?? null : null,
       myRevealed: Boolean(st.revealed[pid]),
@@ -285,7 +283,7 @@
     }
   }
 
-  const api = { definition, viewFor, GameError, parseRange, parseThemes, ThemeDeck, MIN_PLAYERS, MAX_PLAYERS };
+  const api = { definition, viewFor, GameError, parseRange, parseThemes, ThemeDeck, MIN_PLAYERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NotasGame = api;
 })(typeof window !== 'undefined' ? window : globalThis);
