@@ -14,6 +14,8 @@
     live: ['round'],
     avatar: true,
     view: (cur, online) => NotasGame.viewFor(cur.state, cur.me, cur.roster, online),
+    results: NotasGame.results,
+    begins: ['start', 'next'], // cada rodada é uma partida
     own: () => ({ options: [], optionsRound: 0, customOpen: false, rangeOpen: false, peek: false, faceUp: false }),
     options: readRange,
     closed: refill,

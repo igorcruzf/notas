@@ -196,6 +196,15 @@
     };
   }
 
+  /** A rodada vale quando todo mundo virou a carta. A mesa vence se nenhuma saiu fora de ordem. */
+  function results(st) {
+    const ids = Object.keys(st.numbers);
+    if (st.phase !== 'round' || !ids.length || !ids.every((id) => st.revealed[id])) return null;
+    const flips = ids.sort((a, b) => st.revealed[a] - st.revealed[b]).map((id) => st.numbers[id]);
+    const won = flips.every((n, i) => !i || n > flips[i - 1]);
+    return { by: Object.fromEntries(ids.map((id) => [id, won ? 'won' : 'lost'])) };
+  }
+
   // ---------- visão de cada jogador (o número dos outros só aparece quando viram) ----------
 
   function viewFor(st, pid, roster, isOnline) {
@@ -283,7 +292,7 @@
     }
   }
 
-  const api = { definition, viewFor, GameError, parseRange, parseThemes, ThemeDeck, MIN_PLAYERS };
+  const api = { definition, results, viewFor, GameError, parseRange, parseThemes, ThemeDeck, MIN_PLAYERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NotasGame = api;
 })(typeof window !== 'undefined' ? window : globalThis);
