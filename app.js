@@ -8,10 +8,11 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem espaço */ } },
   };
 
-  const { S, $app, h, plural, initial, ask, toast, act, render, isHost, trocaBtn, resumeBox, homeForm, start } = Base.game({
+  const { S, $app, h, plural, ask, toast, act, render, isHost, trocaBtn, resumeBox, homeForm, avatarBox, faceOf, start } = Base.game({
     game: NotasGame.definition(),
     title: 'Notas',
     live: ['round'],
+    avatar: true,
     view: (cur, online) => NotasGame.viewFor(cur.state, cur.me, cur.roster, online),
     own: () => ({ options: [], optionsRound: 0, customOpen: false, rangeOpen: false, peek: false, faceUp: false }),
     options: readRange,
@@ -116,6 +117,7 @@
           </div>
         </div>
         ${sourcesView()}`)}
+      ${avatarBox()}
       <details class="howto"><summary>Como se joga</summary>${rules(true)}</details>
       <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>`;
   }
@@ -153,7 +155,7 @@
       <ul class="players ${st.players.length > 8 ? 'compact' : ''}">
         ${st.players.map((p) => `
           <li class="${p.online && !p.away ? '' : 'away'}">
-            <span class="dot" style="--c:${p.color}">${initial(p.name)}</span>
+            <span class="dot" style="--c:${p.color}">${faceOf(p)}</span>
             <span class="pname">${h(p.name)}${p.id === st.me ? ' <small>(você)</small>' : ''}${p.id === st.hostId ? ' <small class="crown">organiza</small>' : ''}${p.away ? ' <small>ausente</small>' : ''}</span>
           </li>`).join('')}
       </ul>`;

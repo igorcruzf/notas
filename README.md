@@ -45,7 +45,7 @@ As sugestões de tema saem dos temas do celular de quem organiza a rodada (inclu
 | `game.js` | Regras, sorteio e o que cada celular pode ver |
 | `vendor/salas.js` | Biblioteca de salas (cópia de `lib/dist/salas.js` do repositório do backend) |
 | `app.js` | Telas |
-| `/base.js` e `/mesa.js` | Da [Igoteca](https://github.com/igorcruzf/igorcruzf.github.io), iguais para todos os jogos: a sala, os toques e a arrumação da tela; a aba **Mesa** |
+| `/base.js`, `/mesa.js` e `/avatar.js` | Da [Igoteca](https://github.com/igorcruzf/igorcruzf.github.io), iguais para todos os jogos: a sala, os toques e a arrumação da tela; a aba **Mesa**; o avatar de cada pessoa |
 | `themes.js` | Sugestões de tema (edite à vontade) |
 | `tools/pdf-para-temas.py` | Converte um PDF de temas para importação |
 
@@ -56,4 +56,4 @@ npm start    # http://localhost:3100
 npm test     # regras do jogo
 ```
 
-`/base.js` e `/mesa.js` vêm da pasta `igorcruzf.github.io`, se ela estiver ao lado desta, ou do site.
+`/base.js`, `/mesa.js` e `/avatar.js` vêm da pasta `igorcruzf.github.io`, se ela estiver ao lado desta, ou do site.
