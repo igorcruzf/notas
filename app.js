@@ -156,7 +156,7 @@
     return `
       <ul class="players ${st.players.length > 8 ? 'compact' : ''}">
         ${st.players.map((p) => `
-          <li class="${p.online && !p.away ? '' : 'away'}">
+          <li data-pessoa="${h(p.id)}" class="${p.online && !p.away ? '' : 'away'}">
             <span class="dot" style="--c:${p.color}">${faceOf(p)}</span>
             <span class="pname">${h(p.name)}${p.id === st.me ? ' <small>(você)</small>' : ''}${p.id === st.hostId ? ' <small class="crown">organiza</small>' : ''}${p.away ? ' <small>ausente</small>' : ''}</span>
           </li>`).join('')}
